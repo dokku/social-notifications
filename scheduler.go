@@ -30,8 +30,9 @@ type Worker struct {
 func NewWorker(app *App) *Worker {
 	return &Worker{
 		app: app,
-		// every service once, one notification job queued and one running
-		jobs:   make(chan func(context.Context), len(app.Sources)+2),
+		// every service once, one notification job queued and one running, and
+		// one details job
+		jobs:   make(chan func(context.Context), len(app.Sources)+3),
 		queued: map[string]string{},
 	}
 }
@@ -83,6 +84,23 @@ func (w *Worker) Notify() {
 		w.setState(key, "")
 		if err := w.app.SendPending(ctx); err != nil {
 			log.WithError(err).Error("error sending notifications")
+		}
+	})
+}
+
+// FillDetails queues looking up the imported items without a title. Each batch
+// queues the next one, so that other jobs don't wait for all of them.
+func (w *Worker) FillDetails() {
+	const key = "item details"
+	w.enqueue(key, func(ctx context.Context) {
+		// cleared first, so the next batch can be queued
+		w.setState(key, "")
+		more, err := w.app.FillDetails(ctx)
+		if err != nil {
+			log.WithError(err).Warn("error looking up item details, trying again later")
+		}
+		if more {
+			w.FillDetails()
 		}
 	})
 }
@@ -154,6 +172,11 @@ func startSchedules(app *App, worker *Worker) (*cron.Cron, error) {
 			worker.RunService(source, TriggerSchedule)
 		}
 		schedules.Schedule(schedule, cron.FuncJob(func() { worker.RunService(source, TriggerSchedule) }))
+	}
+
+	worker.FillDetails()
+	if _, err := schedules.AddFunc("@hourly", worker.FillDetails); err != nil {
+		return nil, fmt.Errorf("error scheduling the item details: %w", err)
 	}
 
 	schedules.Start()
