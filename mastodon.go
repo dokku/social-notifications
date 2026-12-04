@@ -1,26 +1,14 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
+	"context"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
-	md "github.com/JohannesKaufmann/html-to-markdown"
-	"github.com/go-resty/resty/v2"
-	log "github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
-	"gorm.io/gorm"
 )
 
 var mastodonIconURL = "https://emoji.slack-edge.com/T085AJH3L/mastodon/18ff0c46d671d904.png"
-
-type MastodonToot struct {
-	ID     int32  `gorm:"AUTO_INCREMENT" form:"id" json:"id"`
-	TootID string `gorm:"not null" form:"toot_id" json:"toot_id"`
-}
 
 type MastodonTootResult struct {
 	ID                 string      `json:"id"`
@@ -77,114 +65,46 @@ type MastodonTootResult struct {
 	Poll   interface{}   `json:"poll"`
 }
 
-func getToots(config *Config) ([]MastodonTootResult, error) {
+func fetchToots(ctx context.Context, f *Fetcher) ([]Candidate, error) {
 	var response []MastodonTootResult
-	client := resty.New()
-	_, err := client.R().
-		SetResult(&response).
-		Get(fmt.Sprintf("http://mastodon.social/api/v1/timelines/tag/%s", config.Tag))
+	if err := f.getJSON(ctx, fmt.Sprintf("http://mastodon.social/api/v1/timelines/tag/%s", f.Config.Tag), nil, nil, &response); err != nil {
+		return nil, err
+	}
 
-	return response, err
+	var candidates []Candidate
+	for _, result := range response {
+		candidates = append(candidates, mastodonCandidate(result))
+	}
+	return candidates, nil
 }
 
-func sendSlackNotificationForMastodonToot(result MastodonTootResult, config *Config) error {
-	if !config.NotifySlack {
-		return nil
+func mastodonCandidate(result MastodonTootResult) Candidate {
+	markdown := htmlToMarkdown(result.Content)
+	return Candidate{
+		ExternalID:  result.ID,
+		Title:       "Toot by " + result.Account.Acct,
+		URL:         result.URL,
+		Author:      result.Account.Acct,
+		Body:        markdown,
+		Language:    result.Language,
+		PublishedAt: result.CreatedAt,
+		Message: SlackMessage{
+			Text:      "New toot on <" + result.URL + "|Mastodon>",
+			Username:  "Mastodon Toot Notifications",
+			IconEmoji: ":mastodon:",
+			Attachment: slack.Attachment{
+				Color:      "#36a64f",
+				Fallback:   "New toot on Mastodon!",
+				AuthorName: result.Account.Acct,
+				AuthorLink: result.Account.URL,
+				Title:      "New toot on Mastodon!",
+				TitleLink:  result.URL,
+				Text:       markdown,
+				MarkdownIn: []string{"text"},
+				Footer:     "Mastodon Toot Notification",
+				FooterIcon: mastodonIconURL,
+				Ts:         slackTimestamp(result.CreatedAt),
+			},
+		},
 	}
-
-	logFields := log.Fields{
-		"toot_id": result.ID,
-	}
-
-	converter := md.NewConverter("", true, nil)
-	markdown, err := converter.ConvertString(result.Content)
-	if err != nil {
-		return err
-	}
-
-	markdown = strings.ReplaceAll(markdown, "\\*", "*")
-
-	link := result.URL
-
-	attachment := slack.Attachment{
-		Color:      "#36a64f",
-		Fallback:   "New toot on Mastodon!",
-		AuthorName: result.Account.Acct,
-		AuthorLink: result.Account.URL,
-		Title:      "New toot on Mastodon!",
-		TitleLink:  link,
-		Text:       markdown,
-		MarkdownIn: []string{"text"},
-		Footer:     "Mastodon Toot Notification",
-		FooterIcon: mastodonIconURL,
-		Ts:         json.Number(strconv.FormatInt(int64(result.CreatedAt.Unix()), 10)),
-	}
-
-	log.WithFields(logFields).Info("Notifying slack")
-	messageOpts := []slack.MsgOption{
-		slack.MsgOptionAsUser(false),
-		slack.MsgOptionAttachments(attachment),
-		slack.MsgOptionIconEmoji(":mastodon:"),
-		slack.MsgOptionText("New toot on <"+link+"|Mastodon>", false),
-		slack.MsgOptionUsername("Mastodon Toot Notifications"),
-		slack.MsgOptionDisableLinkUnfurl(),
-	}
-
-	api := slack.New(config.SlackToken)
-	if _, _, err := api.PostMessage(config.SlackChannelID, messageOpts...); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func processMastodon(config *Config, db *gorm.DB) error {
-	if err := db.AutoMigrate(&MastodonToot{}); err != nil {
-		return fmt.Errorf("error migrating MastodonToot: %w", err)
-	}
-
-	log.Info("Fetching toots")
-	results, err := getToots(config)
-	if err != nil {
-		return err
-	}
-
-	inserted := 0
-	notified := 0
-	log.WithField("story_count", len(results)).Info("Processing toots")
-	for _, result := range results {
-		logFields := log.Fields{
-			"toot_id": result.ID,
-		}
-
-		var entity MastodonToot
-		if dbResult := db.First(&entity, "toot_id = ?", result.ID); !errors.Is(dbResult.Error, gorm.ErrRecordNotFound) {
-			continue
-		}
-
-		log.WithFields(logFields).Info("Inserting new toot")
-		entity = MastodonToot{
-			TootID: result.ID,
-		}
-
-		if dbResult := db.Create(&entity); dbResult.Error != nil {
-			log.WithError(dbResult.Error).WithFields(logFields).Fatal("error inserting toot into database")
-			continue
-		}
-
-		inserted += 1
-		if err := sendSlackNotificationForMastodonToot(result, config); err != nil {
-			log.WithError(err).WithFields(logFields).Fatal("error posting toot to slack")
-			continue
-		}
-
-		notified += 1
-	}
-	log.WithFields(log.Fields{
-		"processed_toot_count": len(results),
-		"inserted_toot_count":  inserted,
-		"notified_toot_count":  notified,
-	}).Info("Done with mastodon.social toots")
-
-	return nil
 }

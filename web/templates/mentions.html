@@ -1,0 +1,134 @@
+{{define "content"}}
+{{$state := .State}}
+<div class="row g-4">
+<aside class="col-lg-3 col-xl-2" aria-label="Filter by service">
+<div class="card">
+<div class="card-header">Services</div>
+<div class="card-body ps-0">
+<nav class="nav flex-column nav-pills settings-nav" aria-label="Services">
+<a class="nav-link{{if not $state.Service}} active{{end}}" href="{{($state.WithService "").URL}}"{{if not $state.Service}} aria-current="true"{{end}}>All services</a>
+{{range .Services}}
+<a class="nav-link d-flex align-items-center justify-content-between gap-2{{if eq .Name $state.Service}} active{{end}}" href="{{($state.WithService .Name).URL}}"{{if eq .Name $state.Service}} aria-current="true"{{end}}>
+<span>{{.Label}}</span>
+{{if eq (index $.Runs .Name).Result "failed"}}<span class="badge rounded-pill tint-danger">failed</span>{{end}}
+</a>
+{{end}}
+</nav>
+</div>
+</div>
+</aside>
+
+<section class="col-lg-4" aria-label="Mentions">
+<div class="card">
+<div class="card-body d-flex align-items-center justify-content-between gap-3 pb-2">
+<div>
+<h1 class="h5 mb-0">{{if .Service}}{{.Service.Label}}{{else}}All mentions{{end}}</h1>
+<div class="small text-secondary">
+{{if .Service}}{{$run := index .Runs .Service.Name}}
+{{if .ServiceState}}Run {{.ServiceState}}
+{{else if .ServiceMissing}}Not configured, {{.ServiceMissing}} is not set
+{{else if not $run.Result}}Not run yet
+{{else if eq $run.Result "failed"}}Last run failed {{datetime $run.FinishedAt}}
+{{else if eq $run.Result "interrupted"}}Last run interrupted
+{{else}}Last run {{datetime $run.FinishedAt}}{{end}}
+{{else}}Newest first{{end}}
+</div>
+</div>
+{{if .Service}}<form method="post" action="/services/{{.Service.Name}}/run{{$state.Query}}"><button class="btn btn-secondary btn-sm text-nowrap"{{if or .ServiceState .ServiceMissing}} disabled{{end}}>Run now</button></form>{{end}}
+</div>
+<nav class="nav nav-underline px-2" aria-label="Status">
+{{range .Tabs}}<a class="nav-link{{if eq .Name $state.Tab}} active{{end}}" href="{{($state.WithTab .Name).URL}}"{{if eq .Name $state.Tab}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+<div class="list-group list-group-flush">
+{{range .Mentions}}
+<a class="list-group-item list-group-item-action tide-hover text-body{{if eq .ID $.Mention.ID}} bg-body-tertiary{{end}}" href="{{($state.WithMention .ID).URL}}"{{if eq .ID $.Mention.ID}} aria-current="true"{{end}}>
+<span class="d-flex justify-content-between gap-3 small text-secondary"><span>{{service .Service}}</span><span class="text-nowrap">{{datetime .FoundAt}}</span></span>
+<span class="d-block fw-semibold text-break">{{.Heading}}</span>
+</a>
+{{else}}
+<p class="list-group-item text-secondary mb-0">Nothing here.</p>
+{{end}}
+</div>
+{{if or .HasNext (gt $state.Page 1)}}
+<div class="card-footer d-flex justify-content-between">
+{{if gt $state.Page 1}}<a href="{{($state.WithPage .Previous).URL}}">Newer</a>{{else}}<span></span>{{end}}
+{{if .HasNext}}<a href="{{($state.WithPage .Next).URL}}">Older</a>{{end}}
+</div>
+{{end}}
+</div>
+</section>
+
+{{with .Mention}}
+<section class="col-lg-5 col-xl-6 d-flex flex-column gap-4{{if $.Chosen}} order-first order-lg-last{{end}}" aria-label="Selected mention">
+<div class="card">
+<div class="card-body">
+<div class="small text-secondary">{{service .Service}}{{with .Author}}, <span class="font-monospace">{{.}}</span>{{end}}{{with .PublishedAt}}, published {{datetime .}}{{end}}</div>
+<h2 class="h4 mt-1 text-break">{{.Heading}}</h2>
+{{with .Body}}<div class="login-banner mb-3 text-break">{{.}}</div>{{end}}
+<p class="small text-secondary">
+{{if eq .Status "rejected"}}Rejected by the filters
+{{else if eq .NotifyState "sent"}}Sent to Slack
+{{else if eq .NotifyState "pending"}}{{if .FalsePositiveAt}}Not sent to Slack{{else if .NotifyError}}Slack failed and will be tried again: {{.NotifyError}}{{else}}Waiting to be sent to Slack{{end}}
+{{else if .Imported}}Found before details were recorded
+{{else}}Not sent to Slack{{end}}
+</p>
+
+{{if eq .Status "rejected"}}
+<form method="post" action="/mentions/{{.ID}}/accept{{$state.Query}}">
+{{range $.RejectedBy}}
+<div class="form-check mb-2">
+<input class="form-check-input" type="checkbox" name="disable_rule" value="{{.ID}}" id="disable-{{.ID}}">
+<label class="form-check-label" for="disable-{{.ID}}">Disable the rule that ignores the {{.Kind}} <span class="font-monospace">{{.Value}}</span></label>
+</div>
+{{end}}
+<div class="d-flex flex-wrap gap-2">
+<button class="btn btn-primary">Accept and notify</button>
+{{with .URL}}<a class="btn btn-secondary" href="{{.}}" target="_blank" rel="noopener noreferrer">Open original</a>{{end}}
+</div>
+</form>
+{{else}}
+<form class="d-flex flex-wrap gap-2" method="post" action="/mentions/{{.ID}}/false-positive{{$state.Query}}">
+{{if .FalsePositiveAt}}<button class="btn btn-secondary" name="undo" value="1">Undo false positive</button>
+{{else}}<button class="btn btn-primary">Mark as false positive</button>{{end}}
+{{with .URL}}<a class="btn btn-secondary" href="{{.}}" target="_blank" rel="noopener noreferrer">Open original</a>{{end}}
+</form>
+{{end}}
+
+{{if .FalsePositiveAt}}
+<hr>
+<form class="row g-3 align-items-end" method="post" action="/rules{{($state.WithMention .ID).Query}}">
+<input type="hidden" name="action" value="ignore">
+<div class="col-sm-6 col-xl-3"><label class="form-label" for="rule-kind">Ignore by</label>
+<select class="form-select" id="rule-kind" name="kind"><option value="word">Word</option>{{if .Author}}<option value="author">Author</option>{{end}}{{if .Language}}<option value="language">Language</option>{{end}}</select></div>
+<div class="col-sm-6 col-xl-4"><label class="form-label" for="rule-value">Value</label>
+<input class="form-control font-monospace" id="rule-value" name="value" list="rule-values" required autocomplete="off">
+<datalist id="rule-values">{{with .Author}}<option value="{{.}}">Author</option>{{end}}{{with .Language}}<option value="{{.}}">Language</option>{{end}}</datalist></div>
+<div class="col-sm-6 col-xl-3"><label class="form-label" for="rule-service">Applies to</label>
+<select class="form-select" id="rule-service" name="service"><option value="{{.Service}}">{{service .Service}}</option><option value="">All services</option></select></div>
+<div class="col-sm-6 col-xl-2"><button class="btn btn-outline-primary text-nowrap">Add rule</button></div>
+</form>
+{{range $.Added}}<p class="small text-secondary mt-3 mb-0">Added: ignore the {{.Kind}} <span class="font-monospace">{{.Value}}</span> on {{service .Service}}{{if not .Enabled}} (disabled){{end}}</p>{{end}}
+{{end}}
+</div>
+</div>
+
+<div class="card">
+<div class="card-header">{{if eq .Status "rejected"}}Why this was rejected{{else if .AcceptedByHand}}Why this was rejected before it was accepted{{else}}Why this got through{{end}}</div>
+<ul class="list-group list-group-flush">
+{{range .Trace}}
+<li class="list-group-item">
+<div class="d-flex flex-wrap justify-content-between gap-2">
+<span>{{.Check}}</span>
+<span class="badge rounded-pill text-wrap text-break {{if eq .Outcome "reject"}}tint-danger{{else if eq .Outcome "allow"}}tint-ok{{else}}tint-neutral{{end}}">{{.Detail}}</span>
+</div>
+{{with .Checked}}<div class="small text-secondary text-break">Checked {{join . ", "}}</div>{{end}}
+</li>
+{{else}}
+<li class="list-group-item text-secondary">{{if .Imported}}This was found before filter checks were recorded.{{else}}No filter rules applied to this service.{{end}}</li>
+{{end}}
+</ul>
+</div>
+</section>
+{{end}}
+</div>
+{{end}}

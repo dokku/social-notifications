@@ -1,0 +1,44 @@
+{{define "content"}}
+<h1 class="h3">Rules</h1>
+<p class="text-secondary">Rules apply to mentions found after they change. An allow rule wins over every ignore rule.</p>
+<div class="card mb-4">
+<div class="card-header">Add a rule</div>
+<div class="card-body">
+<form class="row g-3 align-items-end" method="post" action="/rules">
+<div class="col-sm-6 col-lg-2"><label class="form-label" for="action">Action</label>
+<select class="form-select" id="action" name="action"><option value="ignore">Ignore</option><option value="allow">Allow</option></select></div>
+<div class="col-sm-6 col-lg-2"><label class="form-label" for="kind">Kind</label>
+<select class="form-select" id="kind" name="kind"><option value="word">Word</option><option value="author">Author</option><option value="language">Language</option></select></div>
+<div class="col-sm-6 col-lg-3"><label class="form-label" for="value">Value</label>
+<input class="form-control font-monospace" id="value" name="value" required autocomplete="off"></div>
+<div class="col-sm-6 col-lg-3"><label class="form-label" for="service">Applies to</label>
+<select class="form-select" id="service" name="service"><option value="">All services</option>{{range .Services}}<option value="{{.Name}}">{{.Label}}</option>{{end}}</select></div>
+<div class="col-lg-2"><button class="btn btn-primary">Add rule</button></div>
+</form>
+</div>
+</div>
+<div class="card">
+<div class="table-responsive">
+<table class="table align-middle mb-0">
+<thead><tr><th scope="col">Applies to</th><th scope="col">Action</th><th scope="col">Kind</th><th scope="col">Value</th><th scope="col">Status</th><th scope="col" aria-label="Change"></th></tr></thead>
+<tbody>
+{{range .Rules}}
+<tr>
+<td>{{service .Service}}</td>
+<td>{{.Action}}</td>
+<td>{{.Kind}}</td>
+<td class="font-monospace text-break">{{.Value}}</td>
+<td>{{if .Enabled}}<span class="badge rounded-pill tint-ok">enabled</span>{{else}}<span class="badge rounded-pill tint-neutral">disabled</span>{{end}}</td>
+<td><div class="d-flex justify-content-end gap-2">
+<form method="post" action="/rules/{{.ID}}/toggle">{{if .Enabled}}<button class="btn btn-secondary btn-sm" aria-label="Disable {{.Value}}">Disable</button>{{else}}<button class="btn btn-secondary btn-sm" name="enabled" value="1" aria-label="Enable {{.Value}}">Enable</button>{{end}}</form>
+<form method="post" action="/rules/{{.ID}}/delete"><button class="btn btn-danger btn-sm" aria-label="Delete {{.Value}}">Delete</button></form>
+</div></td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="text-secondary">There are no rules.</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</div>
+{{end}}

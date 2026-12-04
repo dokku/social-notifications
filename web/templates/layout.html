@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>social-notifications</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{asset "bootstrap/bootstrap.min.css"}}">
+<link rel="stylesheet" href="{{asset "theme.css"}}">
+<script src="{{asset "theme.js"}}"></script>
+</head>
+<body>
+<nav class="navbar masthead" aria-label="Main">
+<div class="container-fluid px-4 gap-3">
+<a class="navbar-brand d-flex align-items-center gap-2 m-0" href="/">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="#ec6350" aria-hidden="true"><path d="M4 14c2 0 2-1.4 4-1.4S10 14 12 14s2-1.4 4-1.4S18 14 20 14v3c-2 0-2 1.4-4 1.4S14 17 12 17s-2 1.4-4 1.4S6 17 4 17zM7.5 5.5a2 2 0 1 1 3.2 2.4c1 .3 2 .3 3 0A2 2 0 1 1 17 5.4"/></svg>
+social-notifications
+</a>
+<ul class="navbar-nav flex-row gap-3 me-auto">
+<li class="nav-item"><a class="nav-link{{if eq .Nav "mentions"}} active{{end}}" href="/"{{if eq .Nav "mentions"}} aria-current="page"{{end}}>Mentions</a></li>
+<li class="nav-item"><a class="nav-link{{if eq .Nav "rules"}} active{{end}}" href="/rules"{{if eq .Nav "rules"}} aria-current="page"{{end}}>Rules</a></li>
+<li class="nav-item"><a class="nav-link{{if eq .Nav "services"}} active{{end}}" href="/services"{{if eq .Nav "services"}} aria-current="page"{{end}}>Services</a></li>
+</ul>
+<button type="button" class="btn btn-sm btn-outline-light" data-theme-switch hidden>Switch to dark mode</button>
+</div>
+</nav>
+<main class="container-fluid px-4 py-4">
+{{template "content" .}}
+</main>
+</body>
+</html>

@@ -4,3 +4,6 @@
 *.db
 social-notifications
 bin/litestream
+*.db-shm
+*.db-wal
+*.db.lock

@@ -1,25 +1,17 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
+	"context"
 	"strconv"
 	"time"
 
-	"github.com/go-resty/resty/v2"
-	log "github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
-	"gorm.io/gorm"
 )
 
 var githubIconURL = "https://emoji.slack-edge.com/T085AJH3L/github/eeab46c8e8ba02f7.png"
 
-type GithubRepository struct {
-	ID           int32  `gorm:"AUTO_INCREMENT" form:"id" json:"id"`
-	RepositoryID int64  `gorm:"not null" form:"repository_id" json:"repository_id"`
-	Title        string `gorm:"not null" form:"title" json:"title"`
-}
+// githubMaxPages is how many pages of 100 a search can return.
+const githubMaxPages = 10
 
 type GithubResponse struct {
 	TotalCount        int                    `json:"total_count"`
@@ -131,135 +123,58 @@ type GithubUserItem struct {
 	SiteAdmin         bool   `json:"site_admin"`
 }
 
-func getGithubRepositories(config *Config) ([]GithubRepositoryItem, error) {
-	var results []GithubRepositoryItem
-	page := 1
-	for {
-		log.WithField("page", page).Info("Fetching page")
+func fetchGithubRepositories(ctx context.Context, f *Fetcher) ([]Candidate, error) {
+	var candidates []Candidate
+	for page := 1; page <= githubMaxPages; page++ {
 		var response GithubResponse
-		client := resty.New()
-		_, err := client.R().
-			SetQueryParams(map[string]string{
-				"q":        config.Tag,
-				"per_page": "100",
-				"page":     strconv.FormatInt(int64(page), 10),
-				"sort":     "updated",
-			}).
-			SetResult(&response).
-			Get("https://api.github.com/search/repositories")
+		err := f.getJSON(ctx, "https://api.github.com/search/repositories", map[string]string{
+			"q":        f.Config.Tag,
+			"per_page": "100",
+			"page":     strconv.Itoa(page),
+			"sort":     "updated",
+		}, nil, &response)
 		if err != nil {
-			return results, err
+			return candidates, err
 		}
-
-		page += 1
 		if len(response.Items) == 0 {
 			break
 		}
 
-		results = append(results, response.Items...)
+		for _, result := range response.Items {
+			candidates = append(candidates, githubCandidate(result))
+		}
 	}
-
-	return results, nil
+	return candidates, nil
 }
 
-func sendSlackNotificationForGithubRepository(result GithubRepositoryItem, config *Config) error {
-	if !config.NotifySlack {
-		return nil
-	}
-
-	logFields := log.Fields{
-		"repository_id": result.ID,
-	}
-
-	fields := []slack.AttachmentField{
-		{
-			Title: "Language",
-			Value: result.Language,
-			Short: true,
+func githubCandidate(result GithubRepositoryItem) Candidate {
+	description, _ := result.Description.(string)
+	return Candidate{
+		ExternalID:  strconv.Itoa(result.ID),
+		Title:       result.FullName,
+		URL:         result.HTMLURL,
+		Author:      result.Owner.Login,
+		Body:        description,
+		PublishedAt: result.CreatedAt,
+		Message: SlackMessage{
+			Text:      "New repository on <" + result.HTMLURL + "|Github>",
+			Username:  "Github Repository Notifications",
+			IconEmoji: ":github:",
+			Attachment: slack.Attachment{
+				Color:      "#36a64f",
+				Fallback:   "New repository on Github!",
+				AuthorName: result.Owner.Login,
+				AuthorIcon: result.Owner.AvatarURL,
+				AuthorLink: result.Owner.HTMLURL,
+				Title:      result.FullName,
+				TitleLink:  result.HTMLURL,
+				Footer:     "Github Repository Notification",
+				FooterIcon: githubIconURL,
+				Ts:         slackTimestamp(result.CreatedAt),
+				Fields: []slack.AttachmentField{
+					{Title: "Language", Value: result.Language, Short: true},
+				},
+			},
 		},
 	}
-
-	attachment := slack.Attachment{
-		Color:      "#36a64f",
-		Fallback:   "New repository on Github!",
-		AuthorName: result.Owner.Login,
-		AuthorIcon: result.Owner.AvatarURL,
-		AuthorLink: result.Owner.HTMLURL,
-		Title:      result.FullName,
-		TitleLink:  result.HTMLURL,
-		Footer:     "Github Repository Notification",
-		FooterIcon: githubIconURL,
-		Ts:         json.Number(strconv.FormatInt(int64(result.CreatedAt.Unix()), 10)),
-		Fields:     fields,
-	}
-
-	log.WithFields(logFields).Info("Notifying slack")
-	messageOpts := []slack.MsgOption{
-		slack.MsgOptionAsUser(false),
-		slack.MsgOptionAttachments(attachment),
-		slack.MsgOptionIconEmoji(":github:"),
-		slack.MsgOptionText("New repository on <"+result.HTMLURL+"|Github>", false),
-		slack.MsgOptionUsername("Github Repository Notifications"),
-		slack.MsgOptionDisableLinkUnfurl(),
-	}
-
-	api := slack.New(config.SlackToken)
-	if _, _, err := api.PostMessage(config.SlackChannelID, messageOpts...); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func processGithubRepositories(config *Config, db *gorm.DB) error {
-	if err := db.AutoMigrate(&GithubRepository{}); err != nil {
-		return fmt.Errorf("error migrating GithubRepository: %w", err)
-	}
-
-	log.Info("Fetching repositories")
-	results, err := getGithubRepositories(config)
-	if err != nil {
-		return err
-	}
-
-	inserted := 0
-	notified := 0
-	log.WithField("repository_count", len(results)).Info("Processing repositories")
-	for _, result := range results {
-		logFields := log.Fields{
-			"repository_id": result.ID,
-			"title":         result.FullName,
-		}
-
-		var entity GithubRepository
-		if dbResult := db.First(&entity, "repository_id = ?", result.ID); !errors.Is(dbResult.Error, gorm.ErrRecordNotFound) {
-			continue
-		}
-
-		log.WithFields(logFields).Info("Inserting new repository")
-		entity = GithubRepository{
-			RepositoryID: int64(result.ID),
-			Title:        result.FullName,
-		}
-
-		if dbResult := db.Create(&entity); dbResult.Error != nil {
-			log.WithError(dbResult.Error).WithFields(logFields).Fatal("error inserting repository into database")
-			continue
-		}
-
-		inserted += 1
-		if err := sendSlackNotificationForGithubRepository(result, config); err != nil {
-			log.WithError(err).WithFields(logFields).Fatal("error posting repository to slack")
-			continue
-		}
-
-		notified += 1
-	}
-	log.WithFields(log.Fields{
-		"processed_repository_count": len(results),
-		"inserted_repository_count":  inserted,
-		"notified_repository_count":  notified,
-	}).Info("Done with github repositories")
-
-	return nil
 }

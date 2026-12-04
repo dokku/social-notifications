@@ -1,25 +1,15 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
+	"context"
 	"fmt"
 	"strconv"
 	"time"
 
-	"github.com/go-resty/resty/v2"
-	log "github.com/sirupsen/logrus"
 	"github.com/slack-go/slack"
-	"gorm.io/gorm"
 )
 
 var devtoIconURL = "https://emoji.slack-edge.com/T085AJH3L/devto-rainbow/387781e03f7a17fe.png"
-
-type DevtoArticle struct {
-	ID        int32  `gorm:"AUTO_INCREMENT" form:"id" json:"id"`
-	ArticleID int64  `gorm:"not null" form:"article_id" json:"article_id"`
-	Title     string `gorm:"not null" form:"title" json:"title"`
-}
 
 type DevtoResponse []DevtoArticleResult
 
@@ -72,125 +62,51 @@ type DevtoArticleResult struct {
 	} `json:"flare_tag"`
 }
 
-func getDevtoArticles(config *Config) ([]DevtoArticleResult, error) {
-	var results []DevtoArticleResult
-	page := 1
-	for {
-		log.WithField("page", page).Info("Fetching page")
+func fetchDevtoArticles(ctx context.Context, f *Fetcher) ([]Candidate, error) {
+	var candidates []Candidate
+	for page := 1; ; page++ {
 		var response DevtoResponse
-		client := resty.New()
-		_, err := client.R().
-			SetQueryParams(map[string]string{
-				"per_page": "100",
-				"page":     strconv.FormatInt(int64(page), 10),
-				"tag":      config.Tag,
-			}).
-			SetResult(&response).
-			Get("https://dev.to/api/articles")
+		err := f.getJSON(ctx, "https://dev.to/api/articles", map[string]string{
+			"per_page": "100",
+			"page":     strconv.Itoa(page),
+			"tag":      f.Config.Tag,
+		}, nil, &response)
 		if err != nil {
-			return results, err
+			return candidates, err
 		}
-
-		page += 1
 		if len(response) == 0 {
-			break
+			return candidates, nil
 		}
 
-		results = append(results, response...)
+		for _, result := range response {
+			candidates = append(candidates, devtoCandidate(result))
+		}
 	}
-
-	return results, nil
 }
 
-func sendSlackNotificationForDevtoArticle(result DevtoArticleResult, config *Config) error {
-	if !config.NotifySlack {
-		return nil
+func devtoCandidate(result DevtoArticleResult) Candidate {
+	return Candidate{
+		ExternalID:  strconv.Itoa(result.ID),
+		Title:       result.Title,
+		URL:         result.URL,
+		Author:      result.User.Username,
+		Body:        result.Description,
+		PublishedAt: result.CreatedAt,
+		Message: SlackMessage{
+			Text:      "New article on <" + result.URL + "|Dev.to>",
+			Username:  "Dev.to Article Notifications",
+			IconEmoji: ":devto-rainbow:",
+			Attachment: slack.Attachment{
+				Color:      "#36a64f",
+				Fallback:   "New article on Dev.to!",
+				AuthorName: result.User.Username,
+				AuthorLink: fmt.Sprintf("https://dev.to/%s", result.User.Username),
+				Title:      result.Title,
+				TitleLink:  result.URL,
+				Footer:     "Dev.to Article Notification",
+				FooterIcon: devtoIconURL,
+				Ts:         slackTimestamp(result.CreatedAt),
+			},
+		},
 	}
-
-	logFields := log.Fields{
-		"article_id": result.ID,
-		"title":      result.Title,
-	}
-
-	attachment := slack.Attachment{
-		Color:      "#36a64f",
-		Fallback:   "New article on Dev.to!",
-		AuthorName: result.User.Username,
-		AuthorLink: fmt.Sprintf("https://dev.to/%s", result.User.Username),
-		Title:      result.Title,
-		TitleLink:  result.URL,
-		Footer:     "Dev.to Article Notification",
-		FooterIcon: devtoIconURL,
-		Ts:         json.Number(strconv.FormatInt(int64(result.CreatedAt.Unix()), 10)),
-	}
-
-	log.WithFields(logFields).Info("Notifying slack")
-	messageOpts := []slack.MsgOption{
-		slack.MsgOptionAsUser(false),
-		slack.MsgOptionAttachments(attachment),
-		slack.MsgOptionIconEmoji(":devto-rainbow:"),
-		slack.MsgOptionText("New article on <"+result.URL+"|Dev.to>", false),
-		slack.MsgOptionUsername("Dev.to Article Notifications"),
-		slack.MsgOptionDisableLinkUnfurl(),
-	}
-
-	api := slack.New(config.SlackToken)
-	if _, _, err := api.PostMessage(config.SlackChannelID, messageOpts...); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func processDevtoArticles(config *Config, db *gorm.DB) error {
-	if err := db.AutoMigrate(&DevtoArticle{}); err != nil {
-		return fmt.Errorf("error migrating DevtoArticle: %w", err)
-	}
-
-	log.Info("Fetching articles")
-	results, err := getDevtoArticles(config)
-	if err != nil {
-		return err
-	}
-
-	inserted := 0
-	notified := 0
-	log.WithField("article_count", len(results)).Info("Processing articles")
-	for _, result := range results {
-		logFields := log.Fields{
-			"article_id": result.ID,
-			"title":      result.Title,
-		}
-
-		var entity DevtoArticle
-		if dbResult := db.First(&entity, "article_id = ?", result.ID); !errors.Is(dbResult.Error, gorm.ErrRecordNotFound) {
-			continue
-		}
-
-		log.WithFields(logFields).Info("Inserting new article")
-		entity = DevtoArticle{
-			ArticleID: int64(result.ID),
-			Title:     result.Title,
-		}
-
-		if dbResult := db.Create(&entity); dbResult.Error != nil {
-			log.WithError(dbResult.Error).WithFields(logFields).Fatal("error inserting article into database")
-			continue
-		}
-
-		inserted += 1
-		if err := sendSlackNotificationForDevtoArticle(result, config); err != nil {
-			log.WithError(err).WithFields(logFields).Fatal("error posting article to slack")
-			continue
-		}
-
-		notified += 1
-	}
-	log.WithFields(log.Fields{
-		"processed_article_count": len(results),
-		"inserted_article_count":  inserted,
-		"notified_article_count":  notified,
-	}).Info("Done with dev.to articles")
-
-	return nil
 }
