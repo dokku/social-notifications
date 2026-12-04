@@ -1,7 +1,6 @@
-// +heroku goVersion 1.22
 module social-notifications
 
-go 1.26
+go 1.27.4
 
 require (
 	github.com/JohannesKaufmann/html-to-markdown v1.6.0
