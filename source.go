@@ -68,6 +68,18 @@ var sources = []Source{
 	}},
 }
 
+// responseError is a response without a successful status.
+type responseError struct {
+	Host   string
+	Status string
+	Code   int
+	Body   string
+}
+
+func (e *responseError) Error() string {
+	return fmt.Sprintf("%s answered %s", e.Host, e.Status)
+}
+
 // getJSON requests url and decodes its JSON response into result. Any other
 // response is an error, so a blocked request isn't taken for an empty result.
 func (f *Fetcher) getJSON(ctx context.Context, url string, query map[string]string, headers map[string]string, result any) error {
@@ -81,7 +93,12 @@ func (f *Fetcher) getJSON(ctx context.Context, url string, query map[string]stri
 		return err
 	}
 	if !response.IsSuccess() {
-		return fmt.Errorf("%s answered %s", response.Request.RawRequest.URL.Host, response.Status())
+		return &responseError{
+			Host:   response.Request.RawRequest.URL.Host,
+			Status: response.Status(),
+			Code:   response.StatusCode(),
+			Body:   response.String(),
+		}
 	}
 	if contentType := response.Header().Get("Content-Type"); !resty.IsJSONType(contentType) {
 		return fmt.Errorf("%s answered with %q instead of JSON", response.Request.RawRequest.URL.Host, contentType)
