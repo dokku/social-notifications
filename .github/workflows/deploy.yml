@@ -19,5 +19,5 @@ jobs:
       - name: Push to dokku
         uses: dokku/github-action@master
         with:
-          git_remote_url: 'ssh://dokku@dokku.com/social-notifications'
+          git_remote_url: 'ssh://dokku@new.dokku.com/social-notifications'
           ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}

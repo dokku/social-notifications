@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -91,4 +94,42 @@ type HackerNewsResult struct {
 			MatchedWords []string `json:"matchedWords"`
 		} `json:"url"`
 	} `json:"_highlightResult"`
+}
+
+// fetchHackernews returns every search result of one type, such as "story".
+func fetchHackernews(ctx context.Context, f *Fetcher, kind string, convert func(HackerNewsResult, string) Candidate) ([]Candidate, error) {
+	var candidates []Candidate
+	for page := 0; ; page++ {
+		var response HackerNewsResponse
+		err := f.getJSON(ctx, "http://hn.algolia.com/api/v1/search_by_date", map[string]string{
+			"query": f.Config.Tag,
+			"tags":  kind,
+			"page":  strconv.Itoa(page),
+		}, nil, &response)
+		if err != nil {
+			return candidates, err
+		}
+		if len(response.Hits) == 0 {
+			return candidates, nil
+		}
+
+		for _, result := range response.Hits {
+			candidates = append(candidates, convert(result, f.Config.Tag))
+		}
+	}
+}
+
+// exactMatchCheck rejects a field the search matched only because it contains
+// a word similar to the tag. It returns nothing for a field without a match.
+func exactMatchCheck(field string, matchedWords []string, value string, tag string) []CheckResult {
+	if len(matchedWords) == 0 {
+		return nil
+	}
+
+	result := CheckResult{Check: "Exact tag in the " + field, Outcome: OutcomePass, Detail: "Found"}
+	if !strings.Contains(strings.ToLower(value), tag) {
+		result.Outcome = OutcomeReject
+		result.Detail = "Only a similar word was found"
+	}
+	return []CheckResult{result}
 }

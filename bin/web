@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+# litestream runs the web process so that they start and stop together
+exec bin/litestream replicate -exec "social-notifications web" "$DATABASE_FILE" "$LITESTREAM_REPLICA_URL"

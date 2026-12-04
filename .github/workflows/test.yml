@@ -1,0 +1,30 @@
+---
+name: 'test'
+
+# yamllint disable-line rule:truthy
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cloning repo
+        uses: actions/checkout@v7
+
+      - name: Setting up go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Vetting
+        run: go vet ./...
+
+      - name: Testing
+        run: go test -race ./...

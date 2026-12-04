@@ -1,0 +1,30 @@
+{{define "content"}}
+<h1 class="h3">Services</h1>
+<div class="card">
+<div class="table-responsive">
+<table class="table align-middle mb-0">
+<thead><tr><th scope="col">Service</th><th scope="col">Schedule</th><th scope="col">Last run</th><th scope="col">Result</th><th scope="col">Next run</th><th scope="col" aria-label="Run"></th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td><a href="/?service={{.Source.Name}}">{{.Source.Label}}</a></td>
+<td class="font-monospace text-nowrap">{{.Source.Schedule}}</td>
+<td class="text-nowrap">{{with .Run}}{{datetime .FinishedAt}}{{else}}Never{{end}}</td>
+<td>
+{{if .State}}<span class="badge rounded-pill tint-warn">{{.State}}</span>
+{{else if .Missing}}<span class="badge rounded-pill tint-neutral">not configured</span> <span class="small text-secondary">{{.Missing}} is not set</span>
+{{else}}{{with .Run}}
+<span class="badge rounded-pill {{if eq .Result "ok"}}tint-ok{{else if eq .Result "failed"}}tint-danger{{else}}tint-neutral{{end}}">{{.Result}}</span>
+<span class="small text-secondary">{{.Accepted}} accepted, {{.Rejected}} rejected</span>
+{{with .Error}}<div class="small text-danger text-break">{{.}}</div>{{end}}
+{{end}}{{end}}
+</td>
+<td class="text-nowrap">{{datetime .Next}}</td>
+<td class="text-end"><form method="post" action="/services/{{.Source.Name}}/run"><button class="btn btn-secondary btn-sm text-nowrap" aria-label="Run {{.Source.Label}} now"{{if or .State .Missing}} disabled{{end}}>Run now</button></form></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</div>
+{{end}}
