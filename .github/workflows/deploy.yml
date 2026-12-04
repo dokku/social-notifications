@@ -7,6 +7,10 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -16,8 +20,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Connecting to tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: 100.67.107.103
+
       - name: Push to dokku
         uses: dokku/github-action@master
         with:
-          git_remote_url: 'ssh://dokku@new.dokku.com/social-notifications'
+          git_remote_url: 'ssh://dokku@100.67.107.103/social-notifications'
           ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}
